@@ -5,3 +5,6 @@ node_modules/
 dist/
 coverage/
 *.log
+
+# TypeScript incremental build cache
+*.tsbuildinfo
