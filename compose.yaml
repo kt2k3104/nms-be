@@ -33,8 +33,14 @@ services:
       postgres:
         condition: service_healthy
     ports: ["127.0.0.1:9000:9000"]
-    networks: [cloud]
+    networks:
+      - cloud
+      - nms-cloud
 networks:
   cloud:
+
+  nms-cloud:
+    external: true
+    name: nms-cloud
 volumes:
   nms_db:
