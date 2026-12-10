@@ -25,6 +25,7 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       TOKEN_JWT_SECRET_KEY: ${TOKEN_JWT_SECRET_KEY}
       COLLECTOR_KEY: ${COLLECTOR_KEY}
+      COLLECTOR_LEGACY_ENABLED: ${COLLECTOR_LEGACY_ENABLED:-true}
       DB_SYNC: ${DB_SYNC:-true}
       APP_PORT: 9000
       STALE_SECONDS: ${STALE_SECONDS:-75}
@@ -36,5 +37,7 @@ services:
     networks: [cloud]
 networks:
   cloud:
+    external: true
+    name: nms-cloud
 volumes:
   nms_db:
