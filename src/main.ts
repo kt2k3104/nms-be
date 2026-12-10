@@ -38,7 +38,7 @@ async function bootstrap() {
     app,
     new DocumentBuilder()
       .setTitle('Network Monitoring System')
-      .setVersion('1.0')
+      .setVersion('0.2.0')
       .addBearerAuth()
       .build(),
   );
