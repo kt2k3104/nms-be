@@ -1,10 +1,7 @@
-import {
-  BadRequestException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+import { User } from '../../entities/user.entity';
+import { scopedDevice } from '../../common/security/scope';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { Device } from '../../entities/device.entity';
 import { AnalyticsQuery, dateRange } from './query.dto';
 
 const BUCKETS: Record<string, number> = {
@@ -68,9 +65,8 @@ function mapRow(row: any) {
 export class AnalyticsService {
   constructor(private readonly db: DataSource) {}
 
-  async device(id: string, query: AnalyticsQuery) {
-    if (!(await this.db.getRepository(Device).findOneBy({ id })))
-      throw new NotFoundException('Device not found');
+  async device(id: string, query: AnalyticsQuery, user: User) {
+    await scopedDevice(this.db.manager, id, user);
 
     const to = query.to ?? new Date().toISOString();
 

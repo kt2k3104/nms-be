@@ -1,3 +1,5 @@
+import { User } from '../../entities/user.entity';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import {
   Body,
   Controller,
@@ -9,17 +11,19 @@ import {
   Param,
   Patch,
   Post,
-  UseGuards,
+  Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiHeader, ApiTags } from '@nestjs/swagger';
-import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { AdminGuard } from '../../common/guards/admin.guard';
+import { ApiHeader, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { Auth } from '../../common/decorators/auth.decorator';
+import { UserRole } from '../../common/enums/user.enum';
 import {
   CreateCollectorDto,
   CreateDeviceDto,
   HeartbeatDto,
   PatchCollectorDto,
   PatchDeviceDto,
+  MonitoringStatusDto,
+  PollingIntervalDto,
 } from './management.dto';
 import { ManagementService } from './management.service';
 
@@ -52,61 +56,96 @@ export class CollectorsController {
     return this.service.heartbeat(id, key, dto);
   }
 
-  @Get() @ApiBearerAuth() @UseGuards(JwtAuthGuard) list() {
-    return this.service.listCollectors();
+  @Get()
+  @Auth()
+  @ApiQuery({ name: 'site_id', required: false, type: String })
+  list(@CurrentUser() user: User, @Query('site_id') siteId?: string) {
+    return this.service.listCollectors(user, siteId);
   }
 
   @Post()
   @Header('Cache-Control', 'no-store')
-  @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, AdminGuard)
+  @Auth(UserRole.ADMIN)
   create(@Body() dto: CreateCollectorDto) {
     return this.service.createCollector(dto);
   }
 
-  @Get(':id') @ApiBearerAuth() @UseGuards(JwtAuthGuard) detail(
-    @Param('id') id: string,
-  ) {
-    return this.service.getCollector(id);
+  @Get(':id')
+  @Auth()
+  detail(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.service.getCollector(id, user);
   }
 
-  @Patch(':id') @ApiBearerAuth() @UseGuards(JwtAuthGuard, AdminGuard) update(
+  @Patch(':id')
+  @Auth(UserRole.ADMIN)
+  update(
     @Param('id') id: string,
     @Body() dto: PatchCollectorDto,
+    @CurrentUser() user: User,
   ) {
-    return this.service.patchCollector(id, dto);
+    return this.service.patchCollector(id, dto, user);
+  }
+
+  @Patch(':id/polling-interval')
+  @Auth(UserRole.ADMIN, UserRole.OPERATOR)
+  polling(
+    @Param('id') id: string,
+    @Body() dto: PollingIntervalDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.service.patchCollector(id, dto, user);
   }
 
   @Post(':id/rotate-key')
   @Header('Cache-Control', 'no-store')
   @HttpCode(200)
-  @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, AdminGuard)
+  @Auth(UserRole.ADMIN)
   rotate(@Param('id') id: string) {
     return this.service.rotateKey(id);
   }
 }
 
 @ApiTags('Device Management')
-@ApiBearerAuth()
-@UseGuards(JwtAuthGuard, AdminGuard)
 @Controller('devices')
 export class DeviceManagementController {
   constructor(private readonly service: ManagementService) {}
 
-  @Post() create(@Body() dto: CreateDeviceDto) {
+  @Post()
+  @Auth(UserRole.ADMIN)
+  create(@Body() dto: CreateDeviceDto) {
     return this.service.createDevice(dto);
   }
 
-  @Patch(':id') update(@Param('id') id: string, @Body() dto: PatchDeviceDto) {
-    return this.service.patchDevice(id, dto);
+  @Patch(':id')
+  @Auth(UserRole.ADMIN)
+  update(
+    @Param('id') id: string,
+    @Body() dto: PatchDeviceDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.service.patchDevice(id, dto, user);
   }
 
-  @Delete(':id') archive(@Param('id') id: string) {
+  @Patch(':id/monitoring-status')
+  @Auth(UserRole.ADMIN, UserRole.OPERATOR)
+  monitoring(
+    @Param('id') id: string,
+    @Body() dto: MonitoringStatusDto,
+    @CurrentUser() user: User,
+  ) {
+    return this.service.patchDevice(id, dto, user);
+  }
+
+  @Delete(':id')
+  @Auth(UserRole.ADMIN)
+  archive(@Param('id') id: string) {
     return this.service.archiveDevice(id);
   }
 
-  @Post(':id/restore') @HttpCode(200) restore(@Param('id') id: string) {
+  @Post(':id/restore')
+  @HttpCode(200)
+  @Auth(UserRole.ADMIN)
+  restore(@Param('id') id: string) {
     return this.service.restoreDevice(id);
   }
 }

@@ -5,6 +5,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  Matches,
   Length,
   Max,
   Min,
@@ -20,24 +21,20 @@ export class HistoryQuery {
   @Min(1)
   @Max(500)
   limit?: number;
-
   @ApiPropertyOptional({ example: '2026-12-10T04:00:00Z' })
   @IsOptional()
   @IsDateString()
   from?: string;
-
   @ApiPropertyOptional({ example: '2026-12-10T05:00:00Z' })
   @IsOptional()
   @IsDateString()
   to?: string;
 }
-
 export class AnalyticsQuery {
   @ApiPropertyOptional()
   @IsOptional()
   @IsDateString()
   from?: string;
-
   @ApiPropertyOptional()
   @IsOptional()
   @IsDateString()
@@ -48,8 +45,13 @@ export class AnalyticsQuery {
   @IsIn(['1m', '5m', '15m', '1h', '1d'])
   bucket?: string;
 }
-
 export class AlertsQuery {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{1,80}$/)
+  site_id?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -80,6 +82,7 @@ export class AlertsQuery {
   @Max(100000)
   offset?: number;
 }
+
 export function dateRange(from?: string, to?: string) {
   const start = from ? new Date(from) : undefined,
     end = to ? new Date(to) : undefined;

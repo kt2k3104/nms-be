@@ -1,3 +1,12 @@
+import { User } from '../../entities/user.entity';
+import {
+  restrict,
+  scopeFor,
+  requireScope,
+  requireActiveSite,
+} from '../../common/security/scope';
+import { recordAudit } from '../audit/audit-write';
+import { auditSnapshot } from '../audit/audit-policy';
 import {
   BadRequestException,
   ConflictException,
@@ -64,15 +73,28 @@ export class ManagementService {
     private readonly auth: CollectorAuthService,
   ) {}
 
-  async listCollectors() {
+  async listCollectors(user: User, siteId?: string) {
+    const scope = await scopeFor(this.db.manager, user);
+
     return (
-      await this.db.getRepository(Collector).find({ order: { id: 'ASC' } })
+      await restrict(
+        this.db.getRepository(Collector).createQueryBuilder('c'),
+        'c.site_id',
+        scope,
+        siteId,
+      )
+        .orderBy('c.id', 'ASC')
+        .getMany()
     ).map(collectorView);
   }
 
-  async getCollector(id: string) {
+  async getCollector(id: string, user: User) {
     const c = await this.db.getRepository(Collector).findOneBy({ id });
+
     if (!c) throw new NotFoundException('Collector not found');
+
+    requireScope(await scopeFor(this.db.manager, user), c.site_id);
+
     return collectorView(c);
   }
 
@@ -81,28 +103,39 @@ export class ManagementService {
 
     const key = newKey();
 
-    const repo = this.db.getRepository(Collector);
+    return this.db.transaction(async (tx) => {
+      const site_id = dto.site_id ?? 'default-site';
 
-    const result = await repo
-      .createQueryBuilder()
-      .insert()
-      .values({
-        id: dto.id,
-        name: dto.name,
-        poll_seconds: dto.poll_seconds ?? 15,
-        key_hash: hashKey(key),
-      })
-      .orIgnore()
-      .returning('id')
-      .execute();
+      await requireActiveSite(tx, site_id);
 
-    if (!result.raw.length)
-      throw new ConflictException('Collector ID already exists');
+      const repo = tx.getRepository(Collector);
 
-    return { ...(await this.getCollector(dto.id)), key };
+      const result = await repo
+        .createQueryBuilder()
+        .insert()
+        .values({
+          id: dto.id,
+          name: dto.name,
+          site_id,
+          poll_seconds: dto.poll_seconds ?? 15,
+          key_hash: hashKey(key),
+        })
+        .orIgnore()
+        .returning('id')
+        .execute();
+
+      if (!result.raw.length)
+        throw new ConflictException('Collector ID already exists');
+
+      const c = await repo.findOneBy({ id: dto.id });
+
+      await recordAudit(tx, 'COLLECTOR_CREATED', 'collector', c.id, null, c);
+
+      return { ...collectorView(c), key };
+    });
   }
 
-  async patchCollector(id: string, dto: PatchCollectorDto) {
+  async patchCollector(id: string, dto: PatchCollectorDto, user: User) {
     rejectNulls(dto);
 
     return this.db.transaction(async (tx) => {
@@ -115,11 +148,20 @@ export class ManagementService {
 
       if (!c) throw new NotFoundException('Collector not found');
 
+      requireScope(await scopeFor(tx, user), c.site_id);
+
+      const before = auditSnapshot('collector', c);
+
       if (dto.enabled !== undefined && dto.enabled !== c.enabled)
         c.last_seen_at = null;
+
       Object.assign(c, dto);
 
-      return collectorView(await repo.save(c));
+      await repo.save(c);
+
+      await recordAudit(tx, 'COLLECTOR_UPDATED', 'collector', id, before, c);
+
+      return collectorView(c);
     });
   }
 
@@ -137,6 +179,8 @@ export class ManagementService {
       const key = newKey();
 
       await repo.update(id, { key_hash: hashKey(key), last_seen_at: null });
+
+      await recordAudit(tx, 'COLLECTOR_KEY_ROTATED', 'collector', id);
 
       return { id, key };
     });
@@ -222,8 +266,11 @@ export class ManagementService {
     rejectNulls(dto);
 
     return this.db.transaction(async (tx) => {
-      await this.requireCollector(tx, dto.collector_id);
-
+      const c = await this.requireCollector(tx, dto.collector_id);
+      if (dto.site_id !== undefined && dto.site_id !== c.site_id)
+        throw new BadRequestException(
+          'Device and collector must belong to the same site',
+        );
       if (dto.enabled !== false) await this.checkCapacity(tx, dto.collector_id);
 
       const repo = tx.getRepository(Device);
@@ -233,6 +280,7 @@ export class ManagementService {
         .insert()
         .values({
           ...dto,
+          site_id: c.site_id,
           config_version: 1,
           last_seen_at: null,
           archived_at: null,
@@ -246,11 +294,15 @@ export class ManagementService {
           'Device ID already exists; PATCH it to adopt an existing device',
         );
 
-      return repo.findOneBy({ id: dto.id });
+      const d = await repo.findOneBy({ id: dto.id });
+
+      await recordAudit(tx, 'DEVICE_CREATED', 'device', d.id, null, d);
+
+      return d;
     });
   }
 
-  async patchDevice(id: string, dto: PatchDeviceDto) {
+  async patchDevice(id: string, dto: PatchDeviceDto, user: User) {
     rejectNulls(dto);
 
     return this.db.transaction(async (tx) => {
@@ -265,7 +317,16 @@ export class ManagementService {
 
       const target = dto.collector_id ?? before.collector_id;
 
-      if (target) await this.requireCollector(tx, target);
+      requireScope(await scopeFor(tx, user), before.site_id);
+
+      const targetCollector = target
+        ? await this.requireCollector(tx, target)
+        : null;
+
+      if (targetCollector && targetCollector.site_id !== before.site_id)
+        throw new BadRequestException(
+          'Device and collector must belong to the same site',
+        );
 
       const d = await repo.findOne({
         where: { id },
@@ -273,6 +334,10 @@ export class ManagementService {
       });
 
       if (!d || d.archived_at) throw new NotFoundException('Device not found');
+
+      requireScope(await scopeFor(tx, user), d.site_id);
+
+      const old = auditSnapshot('device', d);
 
       if (d.collector_id !== before.collector_id)
         throw new ConflictException('Assignment changed concurrently; retry');
@@ -314,7 +379,11 @@ export class ManagementService {
         );
       }
 
-      return repo.save(d);
+      await repo.save(d);
+
+      await recordAudit(tx, 'DEVICE_UPDATED', 'device', id, old, d);
+
+      return d;
     });
   }
 
@@ -330,6 +399,8 @@ export class ManagementService {
       if (!d) throw new NotFoundException('Device not found');
 
       if (!d.archived_at) {
+        const old = auditSnapshot('device', d);
+
         d.enabled = false;
 
         d.archived_at = new Date();
@@ -337,6 +408,8 @@ export class ManagementService {
         await repo.save(d);
 
         await closeDeviceAlerts(tx, id, 'device_archived');
+
+        await recordAudit(tx, 'DEVICE_ARCHIVED', 'device', id, old, d);
       }
 
       return { success: true, id };
@@ -353,9 +426,11 @@ export class ManagementService {
       });
 
       if (!d) throw new NotFoundException('Device not found');
-      // Restore paused; enable via PATCH after reviewing config.
 
+      // Restore paused; enable via PATCH after reviewing config.
       if (d.archived_at) {
+        const old = auditSnapshot('device', d);
+
         d.archived_at = null;
 
         d.enabled = false;
@@ -365,6 +440,8 @@ export class ManagementService {
         if (d.collector_id) d.config_version++;
 
         await repo.save(d);
+
+        await recordAudit(tx, 'DEVICE_RESTORED', 'device', id, old, d);
       }
 
       return d;

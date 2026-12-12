@@ -5,7 +5,6 @@ import { Metric } from '../../entities/metric.entity';
 import { Collector } from '../../entities/collector.entity';
 import { Alert } from '../../entities/alert.entity';
 import { AlertRule } from '../../entities/alert-rule.entity';
-import { AdminGuard } from '../../common/guards/admin.guard';
 import { AuthModule } from '../auth/auth.module';
 import { MonitoringController } from './monitoring.controller';
 import { MonitoringService } from './monitoring.service';
@@ -42,7 +41,6 @@ import { AlertManagementService } from './alert-management.service';
     ManagementService,
     AnalyticsService,
     AlertManagementService,
-    AdminGuard,
   ],
 })
 export class MonitoringModule {}

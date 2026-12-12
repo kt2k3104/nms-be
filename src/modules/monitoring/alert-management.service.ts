@@ -1,3 +1,9 @@
+import { RealtimeService } from '../realtime/realtime.service';
+import { User } from '../../entities/user.entity';
+import { Device } from '../../entities/device.entity';
+import { restrict, scopeFor, scopedDevice } from '../../common/security/scope';
+import { recordAudit } from '../audit/audit-write';
+import { auditSnapshot } from '../audit/audit-policy';
 import {
   BadRequestException,
   ConflictException,
@@ -24,10 +30,17 @@ function view(a: Alert) {
 
 @Injectable()
 export class AlertManagementService {
-  constructor(private readonly db: DataSource) {}
+  constructor(
+    private readonly db: DataSource,
+    private readonly realtime: RealtimeService,
+  ) {}
+  async list(q: AlertsQuery, user: User) {
+    const qb = this.db
+      .getRepository(Alert)
+      .createQueryBuilder('a')
+      .innerJoin(Device, 'd', 'd.id = a.device_id');
 
-  async list(q: AlertsQuery) {
-    const qb = this.db.getRepository(Alert).createQueryBuilder('a');
+    restrict(qb, 'd.site_id', await scopeFor(this.db.manager, user), q.site_id);
 
     if (q.device_id)
       qb.andWhere('a.device_id = :deviceId', { deviceId: q.device_id });
@@ -53,8 +66,8 @@ export class AlertManagementService {
     return { items: items.map(view), total, limit, offset };
   }
 
-  async acknowledge(id: number, userId: number) {
-    return this.db.transaction(async (tx) => {
+  async acknowledge(id: number, user: User) {
+    const result = await this.db.transaction(async (tx) => {
       const repo = tx.getRepository(Alert);
 
       const a = await repo.findOne({
@@ -64,17 +77,32 @@ export class AlertManagementService {
 
       if (!a) throw new NotFoundException('Alert not found');
 
+      const d = await scopedDevice(tx, a.device_id, user);
+
       if (a.resolved_at)
         throw new ConflictException('Alert is already resolved');
 
-      if (!a.acknowledged_at) {
+      const changed = !a.acknowledged_at;
+
+      if (changed) {
+        const before = auditSnapshot('alert', a);
+
         a.acknowledged_at = new Date();
-        a.acknowledged_by = userId;
+
+        a.acknowledged_by = user.id;
+
         await repo.save(a);
+
+        await recordAudit(tx, 'ALERT_ACKNOWLEDGED', 'alert', id, before, a);
       }
 
-      return view(a);
+      return { alert: view(a), site: d.site_id, changed };
     });
+
+    if (result.changed)
+      this.realtime.notify(result.site, 'alerts.updated', 'alert.acknowledged');
+
+    return result.alert;
   }
 
   async rules() {
@@ -122,9 +150,21 @@ export class AlertManagementService {
         lock: { mode: 'pessimistic_write' },
       });
 
+      const before = auditSnapshot('alert_rule', r);
+
       Object.assign(r, dto);
 
-      return repo.save(r);
+      await repo.save(r);
+
+      await recordAudit(
+        tx,
+        'ALERT_RULE_UPDATED',
+        'alert_rule',
+        code,
+        before,
+        r,
+      );
+      return r;
     });
   }
 }
