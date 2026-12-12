@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Network Monitoring System image
+
+[Timer]
+OnBootSec=60s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+Unit=nms-update.service
+
+[Install]
+WantedBy=timers.target

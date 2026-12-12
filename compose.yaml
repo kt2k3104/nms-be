@@ -6,13 +6,26 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB}
     volumes:
-      - nms_db:/var/lib/postgresql/data
+      - nms_db_v030:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 3s
       retries: 15
-    networks: [cloud]
+    networks: [database]
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD}", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    volumes:
+      - nms_redis_v030:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks: [database]
   backend:
     build: .
     environment:
@@ -23,24 +36,34 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       ADMIN_EMAIL: ${ADMIN_EMAIL}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
-      TOKEN_JWT_SECRET_KEY: ${TOKEN_JWT_SECRET_KEY}
-      COLLECTOR_KEY: ${COLLECTOR_KEY}
-      COLLECTOR_LEGACY_ENABLED: ${COLLECTOR_LEGACY_ENABLED:-true}
-      DB_SYNC: ${DB_SYNC:-true}
+      TOKEN_JWT_SECRET_KEY: ${TOKEN_JWT_SECRET_KEY:?set TOKEN_JWT_SECRET_KEY}
+      REFRESH_JWT_SECRET_KEY: ${REFRESH_JWT_SECRET_KEY:?set REFRESH_JWT_SECRET_KEY}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+      COLLECTOR_KEY: ${COLLECTOR_KEY:-}
+      COLLECTOR_LEGACY_ENABLED: ${COLLECTOR_LEGACY_ENABLED:-false}
       APP_PORT: 9000
       STALE_SECONDS: ${STALE_SECONDS:-75}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     ports: ["127.0.0.1:9000:9000"]
-    networks:
-      - cloud
-      - nms-cloud
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:9000/api/v1/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [cloud, database]
 networks:
   cloud:
-  nms-cloud:
     external: true
     name: nms-cloud
+  database:
+    internal: true
 volumes:
-  nms_db:
+  nms_db_v030:
+  nms_redis_v030:

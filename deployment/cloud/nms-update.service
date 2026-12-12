@@ -1,0 +1,11 @@
+[Unit]
+Description=Network Monitoring System migration-aware image update
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/network-monitoring-system
+ExecStart=/bin/bash /opt/network-monitoring-system/update.sh
+TimeoutStartSec=900
