@@ -1,28 +1,25 @@
+import { RealtimeModule } from './modules/realtime/realtime.module';
+import { SitesModule } from './modules/sites/sites.module';
+import { AuditModule } from './modules/audit/audit.module';
 import { Module } from '@nestjs/common';
-import { ConfigModule, ConfigService } from '@nestjs/config';
-import { TypeOrmModule } from '@nestjs/typeorm';
+import { ConfigModule } from '@nestjs/config';
 import configuration from './common/config/configuration';
+import { DatabaseModule } from './database/database.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { UsersModule } from './modules/users/users.module';
 import { MonitoringModule } from './modules/monitoring/monitoring.module';
 import { AppController } from './app.controller';
+
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, load: [configuration] }),
-    TypeOrmModule.forRootAsync({
-      inject: [ConfigService],
-      useFactory: (c: ConfigService) => ({
-        type: 'postgres',
-        host: c.get('database.host'),
-        port: c.get('database.port'),
-        username: c.get('database.user'),
-        password: c.get('database.password'),
-        database: c.get('database.db'),
-        autoLoadEntities: true,
-        synchronize: process.env.DB_SYNC === 'true',
-      }),
-    }),
+    DatabaseModule,
     AuthModule,
+    UsersModule,
     MonitoringModule,
+    SitesModule,
+    AuditModule,
+    RealtimeModule,
   ],
   controllers: [AppController],
 })
