@@ -1,10 +1,10 @@
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
 @Entity('metric_samples')
-@Index(['device_id', 'observed_at'])
-@Index(['device_id', 'sample_id'], { unique: true })
+@Index('idx_metrics_device_observed', ['device_id', 'observed_at'])
+@Index('uq_metrics_device_sample', ['device_id', 'sample_id'], { unique: true })
 export class Metric {
-  @PrimaryGeneratedColumn()
+  @PrimaryGeneratedColumn({ primaryKeyConstraintName: 'pk_metric_samples' })
   id: number;
 
   @Column({ length: 80 })
