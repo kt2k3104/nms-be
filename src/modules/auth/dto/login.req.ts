@@ -1,14 +1,16 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsNotEmpty, MinLength } from 'class-validator';
+import { IsEmail, IsNotEmpty, MinLength, MaxLength } from 'class-validator';
 
 export class LoginReq {
-  @ApiProperty({ example: 'admin@example.com' })
+  @ApiProperty()
   @IsNotEmpty()
   @IsEmail()
+  @MaxLength(100)
   email: string;
 
-  @ApiProperty({ example: 'YourStrongPassword123!' })
+  @ApiProperty()
   @IsNotEmpty()
-  @MinLength(6)
+  @MinLength(1)
+  @MaxLength(72)
   password: string;
 }

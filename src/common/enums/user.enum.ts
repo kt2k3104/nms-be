@@ -1,6 +1,7 @@
 export enum UserRole {
   ADMIN = 'admin',
-  USER = 'user',
+  OPERATOR = 'operator',
+  VIEWER = 'viewer',
 }
 
 export enum UserStatus {
