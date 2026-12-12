@@ -2,14 +2,16 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
-import { UserRepository } from '../../repositories/user.repository';
-import { UserStatus } from '../enums/user.enum';
-
+import { DataSource } from 'typeorm';
+import { TokenService } from '../../modules/auth/token.service';
+import { validClaims } from '../../modules/auth/session.logic';
+import { activeUser } from '../../modules/auth/user-security';
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(
     config: ConfigService,
-    private readonly users: UserRepository,
+    private readonly db: DataSource,
+    private readonly tokens: TokenService,
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -19,15 +21,15 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: { sub: number; type: string }) {
-    if (payload.type !== 'access' || !Number.isInteger(payload.sub))
-      throw new UnauthorizedException();
+  async validate(payload: unknown) {
+    if (!validClaims(payload, 'access')) throw new UnauthorizedException();
 
-    const user = await this.users.findById(payload.sub);
+    const u = await activeUser(this.db.manager, payload.sub);
 
-    if (!user || user.status !== UserStatus.ACTIVE)
-      throw new UnauthorizedException();
+    if (u.auth_version !== payload.ver) throw new UnauthorizedException();
 
-    return user;
+    await this.tokens.assertAccess(payload);
+
+    return Object.assign(u, { claims: payload });
   }
 }

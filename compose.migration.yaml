@@ -1,0 +1,12 @@
+# Development CLI only. No database ports published to host.
+services:
+  backend:
+    image: nms-backend-migration-dev:local
+    build:
+      context: .
+      target: builder
+    user: '${LOCAL_UID:-1000}:${LOCAL_GID:-1000}'
+    environment:
+      HOME: /tmp
+    volumes:
+      - ./src/database/migrations:/app/src/database/migrations

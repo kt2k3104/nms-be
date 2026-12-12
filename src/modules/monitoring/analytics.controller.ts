@@ -1,3 +1,4 @@
+import { User } from '../../entities/user.entity';
 import {
   Body,
   Controller,
@@ -8,11 +9,10 @@ import {
   Patch,
   Post,
   Query,
-  UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { AdminGuard } from '../../common/guards/admin.guard';
+import { ApiTags } from '@nestjs/swagger';
+import { Auth } from '../../common/decorators/auth.decorator';
+import { UserRole } from '../../common/enums/user.enum';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { AnalyticsQuery, AlertsQuery } from './query.dto';
 import { PatchRuleDto } from './management.dto';
@@ -20,54 +20,50 @@ import { AnalyticsService } from './analytics.service';
 import { AlertManagementService } from './alert-management.service';
 
 @ApiTags('Analytics')
-@ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
 @Controller('devices')
 export class AnalyticsController {
   constructor(private readonly service: AnalyticsService) {}
 
-  @Get(':id/analytics') device(
+  @Get(':id/analytics') @Auth() device(
     @Param('id') id: string,
     @Query() query: AnalyticsQuery,
+    @CurrentUser() user: User,
   ) {
-    return this.service.device(id, query);
+    return this.service.device(id, query, user);
   }
 }
 
 @ApiTags('Alerts')
-@ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
 @Controller('alerts')
 export class AlertsController {
   constructor(private readonly service: AlertManagementService) {}
 
-  @Get() list(@Query() query: AlertsQuery) {
-    return this.service.list(query);
+  @Get()
+  @Auth()
+  list(@Query() query: AlertsQuery, @CurrentUser() user: User) {
+    return this.service.list(query, user);
   }
 
   @Post(':id/acknowledge')
   @HttpCode(200)
-  @UseGuards(AdminGuard)
-  ack(
-    @Param('id', ParseIntPipe) id: number,
-    @CurrentUser() user: { id: number },
-  ) {
-    return this.service.acknowledge(id, user.id);
+  @Auth(UserRole.ADMIN, UserRole.OPERATOR)
+  ack(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: User) {
+    return this.service.acknowledge(id, user);
   }
 }
 
 @ApiTags('Alert Rules')
-@ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
 @Controller('alert-rules')
 export class AlertRulesController {
   constructor(private readonly service: AlertManagementService) {}
 
-  @Get() list() {
+  @Get()
+  @Auth()
+  list() {
     return this.service.rules();
   }
 
-  @Patch(':code') @UseGuards(AdminGuard) update(
+  @Patch(':code') @Auth(UserRole.ADMIN) update(
     @Param('code') code: string,
     @Body() dto: PatchRuleDto,
   ) {

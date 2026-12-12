@@ -19,6 +19,13 @@ export const PROFILES = ['auto', 'generic-snmp', 'cisco-ios', 'linux'];
 export const SOURCES = ['simulator', 'virtual', 'real'];
 
 export class CreateCollectorDto {
+  @ApiPropertyOptional({ example: 'default-site' })
+  @IsOptional()
+  @IsString()
+  @Length(1, 80)
+  @Matches(ID_PATTERN)
+  site_id?: string;
+
   @ApiProperty({ example: 'collector-01' })
   @IsString()
   @Length(1, 80)
@@ -116,6 +123,13 @@ export class DeviceConfigDto {
 }
 
 export class CreateDeviceDto extends DeviceConfigDto {
+  @ApiPropertyOptional({ example: 'default-site' })
+  @IsOptional()
+  @IsString()
+  @Length(1, 80)
+  @Matches(ID_PATTERN)
+  site_id?: string;
+
   @ApiProperty({ example: 'router-01' })
   @IsString()
   @Length(1, 80)
@@ -137,4 +151,18 @@ export class PatchRuleDto {
   @IsOptional()
   @IsBoolean()
   enabled?: boolean;
+}
+
+export class MonitoringStatusDto {
+  @ApiProperty()
+  @IsBoolean()
+  enabled: boolean;
+}
+
+export class PollingIntervalDto {
+  @ApiProperty()
+  @IsInt()
+  @Min(5)
+  @Max(3600)
+  poll_seconds: number;
 }

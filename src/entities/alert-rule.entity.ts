@@ -2,7 +2,7 @@ import { Column, Entity, PrimaryColumn } from 'typeorm';
 
 @Entity('alert_rules')
 export class AlertRule {
-  @PrimaryColumn({ length: 32 })
+  @PrimaryColumn({ length: 32, primaryKeyConstraintName: 'pk_alert_rules' })
   code: string;
 
   @Column({ type: 'double precision' })

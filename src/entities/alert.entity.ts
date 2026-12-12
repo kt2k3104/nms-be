@@ -15,7 +15,7 @@ import { Device } from './device.entity';
   where: '"resolved_at" IS NULL',
 })
 export class Alert {
-  @PrimaryGeneratedColumn()
+  @PrimaryGeneratedColumn({ primaryKeyConstraintName: 'pk_alerts' })
   id: number;
 
   @Column({ length: 80 })

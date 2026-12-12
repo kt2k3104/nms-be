@@ -1,52 +1,49 @@
-# Network Monitoring System — Backend v0.2.0
+## v0.3.0 — realtime source patch
 
-Bản nâng cấp trên source Git commit `5098aaeff16a545ebf6e88155b194bf5982bf52c` của Backend hiện tại. NestJS 10, Node.js 22, TypeORM, PostgreSQL 16, Yarn Classic. **Không thay đổi dependencies, yarn.lock, Dockerfile, deploy.sh, auth JWT hoặc CORS hiện có.**
+See [docs/REALTIME-V030.md](docs/REALTIME-V030.md) for installation, acceptance and limitations.
 
-## Tính năng
+# Network Monitoring System Backend — v0.3.0-alpha.2
 
-- Collector management: đăng ký, danh sách, trạng thái kết nối, heartbeat, key riêng (SHA-256 hash của key ngẫu nhiên 256-bit), rotate key, bật/tắt, polling interval.
-- Device management: CRUD, assignment tới Collector, source/profile/SNMP port/credential reference, pause, archive/restore, giữ lịch sử cũ. Tối đa 100 thiết bị đang bật cho mỗi Collector managed.
-- Pull configuration + push metrics. Collector tự kết nối tới Backend; không mở port cho Collector. Managed API kiểm tra đúng Collector ID/key và assignment, reject revision cũ. Vẫn tương thích với Collector v0.2.0 tĩnh dùng key chung đối với thiết bị chưa được phân công.
-- History theo thời gian, thống kê count/min/avg/max và series theo bucket. Dữ liệu thiếu không gán bằng 0. Tỷ lệ khả dụng tính theo mẫu có trạng thái xác định, không phải SLA theo thời gian.
-- Alert rules toàn hệ thống (CPU/RAM/latency/loss), lịch sử incident, xác nhận, khôi phục có bằng chứng, xử lý mẫu lặp và mẫu đến trễ. STALE_DATA vẫn là điều kiện suy ra khi truy vấn, chưa phải incident chạy bằng cron.
-- Swagger + HTML dashboard cũ giữ tương thích; dashboard chính thức Next.js chưa được thay đổi.
+Milestone 2/3 — Site Management, scope-based access, audit log. Local acceptance candidate, not the final v0.3.0. Applies on top of tested alpha.1. No new packages or Compose changes; retain your actual updated yarn.lock. Collector v0.3.0 contract and credentials remain unchanged. Frontend alpha.1 continues to work through scoped REST APIs; new administration screens and WebSocket are milestone 3.
 
-## 1. Đọc trước khi nâng cấp
+## Upgrade from alpha.1 (do not reset database)
 
-**Không chạy `./deploy.sh` hoặc push Docker Hub trước khi kiểm thử local và chuẩn bị database Cloud.** Bản mới có thay đổi schema. Hướng dẫn chi tiết: [docs/UPGRADE.md](docs/UPGRADE.md). Mô tả API: [docs/API.md](docs/API.md). Tài liệu MVP cũ: [docs/README-v0.1.md](docs/README-v0.1.md), chỉ để tham khảo lịch sử.
-
-- Giữ `.git`, `.env`, lịch sử Git và dữ liệu PostgreSQL volume.
-- Database đã có dữ liệu: backup, chạy `sql/upgrade-v0.2.0.sql`, rồi `DB_SYNC=false`. Script nâng cấp chỉ thêm bảng/cột/chỉ mục và cho phép `last_seen_at` null; không xóa mẫu cũ. Không backfill incident từ dữ liệu cũ.
-- Database hoàn toàn mới: `DB_SYNC=true` có thể tạo schema lần đầu. Sau đó đặt false. Không bật synchronize trên database Production có dữ liệu quan trọng.
-- Local compose sử dụng external network `nms-cloud` để Collector kết nối `http://backend:9000/api/v1`. Nếu repo local của bạn đã thay đổi network khác, đối chiếu trước khi áp dụng. Không dùng compose local cho Droplet.
-- SNMP credential thật nằm ở Collector, không lưu trong Backend. `credential_ref` chỉ là tên tham chiếu (ví dụ `lab-public`).
-
-## 2. Kiểm thử
+Stop the managed Collector (optional for a consistent test), then in Backend repo:
 
 ```bash
 yarn install --frozen-lockfile
 yarn build
 yarn test --runInBand
 yarn test:pure
+docker compose stop backend
+docker compose up -d --wait postgres redis
+docker compose build backend
+docker compose run --rm --no-deps backend yarn migration:show:prod
+docker compose run --rm --no-deps backend yarn migration:run:prod
+docker compose run --rm --no-deps backend yarn migration:show:prod
+docker compose up -d --wait backend
+curl -fsS http://localhost:9000/api/v1/health
+curl -fsS http://localhost:9000/api/v1/ready
 ```
 
-Sau khi backend chạy và dùng **database local riêng dùng để test** (tạo collector và thiết bị thử nghiệm, sau đó archive/disable, vẫn giữ lịch sử):
+Use the same volume `nms_db_v030`. Do NOT delete volumes, re-run InitialSchema manually or rotate the existing collector key. The new migration backfills `default-site` for existing collectors and devices. No grants are automatically assigned to Viewer/Operator; admin has global access. New empty DB only: `docker compose run --rm --no-deps backend yarn db:setup:prod` before starting. For backup use `docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > ../nms-before-alpha2.sql` before migration. Verify the file is non-empty and command succeeds. Do not proceed on failed migration.
+
+## Acceptance (local test database only)
 
 ```bash
-node --env-file=.env scripts/smoke-test.mjs
+yarn test:auth:e2e
+yarn test:smoke
+yarn test:scope:e2e
 ```
 
-Smoke test yêu cầu `COLLECTOR_LEGACY_ENABLED=true` và local admin/key hợp lệ. Không chạy trên production. Smoke test xác minh login, isolation, key, config, heartbeat, dedup, alert lifecycle, late sample, analytics, revision, archive và legacy compatibility. Test chưa chạy được trong môi trường tạo ZIP.
+These scripts create synthetic test users, sites, collectors, devices and samples. They leave blocked/archived data and audit logs; run only locally, not production. Avoid repeated runs within the login rate-limit window. Restore Collector with the existing managed Compose command and confirm the same three lab devices upload. See `docs/SITES-AUDIT-V030.md` for API, policy, limitations and acceptance. The alpha.1 README is archived at `docs/README-alpha.1.md`; old reset instructions do not apply to alpha.2. Keep `docs/AUTH-V030.md` for Auth contracts and `docs/API.md` for legacy monitoring contract. New scope requirements supersede those old docs.
 
-## 3. URL local
+## Migration workflow
 
-- Health: http://localhost:9000/api/v1/health — `{"status":"ok","version":"0.2.0"}` (liveness, không phải DB readiness).
-- Swagger: http://localhost:9000/api/docs
-- Dashboard dự phòng: http://localhost:9000/api/v1/dashboard
-- Cloud API hiện tại: https://network-monitoring-system.duckdns.org/api/v1 (chỉ nâng cấp sau khi local đạt).
+The original `1796954400000-InitialSchema.ts` remains unchanged. `1796954500000-SitesAndAudit.ts` adds three tables, site columns and constraints. Continue with versioned migrations; never edit already applied migrations. `synchronize:false`, `migrationsRun:false`. To verify schema/entity parity on real PostgreSQL (not run in authoring environment):
 
-## 4. Giới hạn đã biết
+```bash
+LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose -f compose.yaml -f compose.migration.yaml run --rm --no-deps --build backend yarn migration:generate src/database/migrations/SchemaCheck --check
+```
 
-Collector managed cần patch v0.3 (file ZIP riêng). Collector v0.2.0 không tự lấy config/heartbeat, tiếp tục hoạt động ở legacy mode. Không dùng legacy key cho thiết bị đã phân công. Bản này vẫn giữ SNMPv2c, không hỗ trợ ICMP-only, SNMPv3, thông báo email, cảnh báo stale tự chạy, per-device threshold, hàng đợi bền vững, phân quyền theo tenant hay HA. Các API write chỉ dành cho ADMIN; read dành cho tài khoản đăng nhập. Cần kiểm thử tích hợp thực trước khi dùng với thiết bị doanh nghiệp. Không dùng `public` ngoài mạng lab cô lập.
-
-Kết quả kiểm thử khi tạo ZIP: 8/8 pure rule tests và kiểm tra transpile 37 file TypeScript đạt; không có npm registry, Docker hoặc PostgreSQL server trong môi trường này, do đó chưa xác nhận full type-check, NestJS build, migration trên DB thực hoặc smoke test. Không phải bản release đã được nghiệm thu production.
+If TypeORM reports schema differences, inspect the SQL/metadata and reconcile before creating future migrations. Do not apply generated destructive SQL blindly. Cloud auto-updater is not ready for this alpha; do not run deploy.sh.

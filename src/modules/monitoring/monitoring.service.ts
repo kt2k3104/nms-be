@@ -1,3 +1,7 @@
+import { RealtimeService } from '../realtime/realtime.service';
+import type { EventKind } from '../realtime/realtime-policy';
+import { User } from '../../entities/user.entity';
+import { restrict, scopeFor, scopedDevice } from '../../common/security/scope';
 import {
   BadRequestException,
   ConflictException,
@@ -48,6 +52,7 @@ export class MonitoringService {
     @InjectRepository(Metric) private readonly samples: Repository<Metric>,
     private readonly db: DataSource,
     private readonly auth: CollectorAuthService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   async ingest(dto: IngestDto, key: string, collectorId?: string) {
@@ -71,8 +76,7 @@ export class MonitoringService {
       throw new BadRequestException(
         'Invalid observed_at (check collector clock)',
       );
-
-    await this.db.transaction(async (tx) => {
+    const change = await this.db.transaction(async (tx) => {
       const c = await this.auth.authorize(tx, key, collectorId, true);
 
       const devices = tx.getRepository(Device),
@@ -140,7 +144,7 @@ export class MonitoringService {
 
       // Idempotent retries must not increment alert occurrences or alter timestamps.
       if (!result.raw.length) return;
-
+      const events: EventKind[] = ['metrics.updated', 'alerts.updated'];
       if (c)
         await tx
           .getRepository(Collector)
@@ -160,17 +164,21 @@ export class MonitoringService {
           Date.now() - observed.getTime() <=
           Math.max(staleSeconds(), (c?.poll_seconds || 0) * 3) * 1000
         ) {
-          await this.updateIncidents(
-            tx,
-            d.id,
-            dto,
-            observed,
-            conditions,
-            rules,
+          events.push(
+            ...(await this.updateIncidents(
+              tx,
+              d.id,
+              dto,
+              observed,
+              conditions,
+              rules,
+            )),
           );
         }
       }
+      return { site: d.site_id, events };
     });
+    if (change) this.realtime.notify(change.site, ...change.events);
     return { success: true };
   }
 
@@ -194,6 +202,7 @@ export class MonitoringService {
     conditions: string[],
     rules: AlertRule[],
   ) {
+    const events = new Set<EventKind>();
     const repo = tx.getRepository(Alert);
 
     const open = await repo
@@ -215,11 +224,12 @@ export class MonitoringService {
           a.resolved_at = observed;
           a.resolution_reason = reason;
           await repo.save(a);
+          events.add('alert.resolved');
         }
       }
     }
 
-    for (const code of active)
+    for (const code of active) {
       await repo.insert({
         device_id: id,
         code,
@@ -228,17 +238,35 @@ export class MonitoringService {
         last_observed_at: observed,
         occurrences: 1,
       });
+      events.add('alert.created');
+    }
+
+    return [...events];
   }
 
-  async list(includeArchived = false) {
+  async list(
+    user: User,
+    includeArchived = false,
+    siteId?: string,
+    deviceId?: string,
+  ) {
+    const scope = await scopeFor(this.db.manager, user);
+
     const q = this.devices.createQueryBuilder('d').orderBy('d.id', 'ASC');
 
     if (!includeArchived) q.where('d.archived_at IS NULL');
 
+    restrict(q, 'd.site_id', scope, siteId);
+
+    if (deviceId !== undefined)
+      q.andWhere('d.id = :detailId', { detailId: deviceId });
+
     const rows = await q.getMany();
 
+    if (!rows.length) return [];
+
     // One query for latest samples rather than a query per device.
-    const latest = await this.samples
+    const latestQuery = this.samples
       .createQueryBuilder('m')
       .innerJoin(
         Device,
@@ -248,10 +276,26 @@ export class MonitoringService {
       .distinctOn(['m.device_id'])
       .orderBy('m.device_id', 'ASC')
       .addOrderBy('m.observed_at', 'DESC')
-      .addOrderBy('m.id', 'DESC')
-      .getMany();
+      .addOrderBy('m.id', 'DESC');
 
-    const collectors = await this.db.getRepository(Collector).find();
+    if (!includeArchived) latestQuery.andWhere('d.archived_at IS NULL');
+
+    if (deviceId !== undefined)
+      latestQuery.andWhere('d.id = :detailId', { detailId: deviceId });
+
+    const latest = await restrict(
+      latestQuery,
+      'd.site_id',
+      scope,
+      siteId,
+    ).getMany();
+
+    const collectors = await restrict(
+      this.db.getRepository(Collector).createQueryBuilder('c'),
+      'c.site_id',
+      scope,
+      siteId,
+    ).getMany();
 
     const byId = new Map(latest.map((m) => [m.device_id, m]));
 
@@ -278,15 +322,18 @@ export class MonitoringService {
     });
   }
 
-  async detail(id: string) {
-    const d = (await this.list(true)).find((d) => d.id === id);
+  async detail(id: string, user: User) {
+    await scopedDevice(this.db.manager, id, user);
+
+    const d = (await this.list(user, true, undefined, id))[0];
+
     if (!d) throw new NotFoundException('Device not found');
+
     return d;
   }
 
-  async history(id: string, limit: number, from?: Date, to?: Date) {
-    if (!(await this.devices.findOneBy({ id })))
-      throw new NotFoundException('Device not found');
+  async history(id: string, user: User, limit: number, from?: Date, to?: Date) {
+    await scopedDevice(this.db.manager, id, user);
 
     const q = this.samples
       .createQueryBuilder('m')

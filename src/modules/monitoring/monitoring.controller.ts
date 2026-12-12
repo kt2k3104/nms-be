@@ -1,3 +1,5 @@
+import { User } from '../../entities/user.entity';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import {
   Body,
   Controller,
@@ -7,14 +9,12 @@ import {
   Param,
   Post,
   Query,
-  UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiHeader, ApiQuery, ApiTags } from '@nestjs/swagger';
-import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { ApiHeader, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { Auth } from '../../common/decorators/auth.decorator';
 import { IngestDto } from './ingest.dto';
 import { MonitoringService } from './monitoring.service';
 import { dateRange, HistoryQuery } from './query.dto';
-
 @ApiTags('Monitoring')
 @Controller()
 export class MonitoringController {
@@ -33,26 +33,32 @@ export class MonitoringController {
   }
 
   @Get('devices')
-  @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard)
+  @Auth()
+  @ApiQuery({ name: 'site_id', required: false, type: String })
   @ApiQuery({ name: 'include_archived', required: false, type: Boolean })
-  list(@Query('include_archived') archived?: string) {
-    return this.service.list(archived === 'true');
+  list(
+    @CurrentUser() user: User,
+    @Query('include_archived') archived?: string,
+    @Query('site_id') siteId?: string,
+  ) {
+    return this.service.list(user, archived === 'true', siteId);
   }
 
   @Get('devices/:id')
-  @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard)
-  detail(@Param('id') id: string) {
-    return this.service.detail(id);
+  @Auth()
+  detail(@Param('id') id: string, @CurrentUser() user: User) {
+    return this.service.detail(id, user);
   }
 
   @Get('devices/:id/metrics')
-  @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard)
-  history(@Param('id') id: string, @Query() query: HistoryQuery) {
+  @Auth()
+  history(
+    @Param('id') id: string,
+    @Query() query: HistoryQuery,
+    @CurrentUser() user: User,
+  ) {
     const r = dateRange(query.from, query.to);
 
-    return this.service.history(id, query.limit ?? 60, r.from, r.to);
+    return this.service.history(id, user, query.limit ?? 60, r.from, r.to);
   }
 }
