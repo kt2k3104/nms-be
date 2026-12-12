@@ -11,8 +11,18 @@ if [[ -e .nms-update-blocked ]]; then
 fi
 # Pull first, without stopping the running application if the registry is unavailable.
 docker compose pull backend
-image=$(docker compose config --images backend)
-[[ -n "$image" && "$image" != *$'\n'* ]]
+if ! image=$(docker compose config --format json | python3 -c \
+  'import json,sys; print(json.load(sys.stdin)["services"]["backend"]["image"])'); then
+  echo "ERROR: Cannot resolve backend image" >&2
+  exit 1
+fi
+
+if [[ -z "$image" || "$image" == *$'\n'* ]]; then
+  echo "ERROR: Invalid backend image reference" >&2
+  exit 1
+fi
+
+echo "Target backend image: $image"
 target=$(docker image inspect "$image" --format '{{.Id}}')
 old=$(docker compose ps -a -q backend)
 if [[ -n "$old" ]]; then
